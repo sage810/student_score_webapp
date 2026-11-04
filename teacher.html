@@ -4039,6 +4039,7 @@ document.addEventListener('keydown', function(e){
 /* ---- 8. 학생 점수 조회 QR ---- */
 var qrList = null;  // 마지막으로 불러온 { subject, grade, url, students:[{ cls, number, name, status, issuedAt, token }] }
 var qrChecked = {}; // 체크한 학생: 'cls-number' → true
+var qrBusy = false; // 생성·마감 호출 중이면 true (이중 클릭 방지)
 document.getElementById('qrSubjectSelect').addEventListener('change', function(){
   selectedQrSubject = this.value;
   onQrSubjectChange();
@@ -4076,6 +4077,7 @@ function qrKey(stu){ return stu.cls + '-' + stu.number; }
 function resetQrOutput(){
   qrList = null;
   qrChecked = {};
+  qrBusy = false;
   document.getElementById('qrQuick').hidden = true;
   document.getElementById('qrActions').hidden = true;
   document.getElementById('qrTableWrap').hidden = true;
@@ -4154,11 +4156,11 @@ function updateQrActions(){
   var toPrint = toClose;
   document.getElementById('qrSelCount').textContent = '선택 ' + sel.length + '명';
   var issueBtn = document.getElementById('issueQrBtn');
-  issueBtn.querySelector('.btn-label').textContent = '생성 (' + toIssue + '명)';
-  issueBtn.disabled = toIssue === 0;
+  if (issueBtn.querySelector('.spinner').hidden) issueBtn.querySelector('.btn-label').textContent = '생성 (' + toIssue + '명)'; // 생성 호출 중('만드는 중...')에는 라벨을 덮어쓰지 않는다
+  issueBtn.disabled = qrBusy || toIssue === 0;
   var closeBtn = document.getElementById('closeQrBtn');
   closeBtn.textContent = '마감 (' + toClose + '명)';
-  closeBtn.disabled = toClose === 0;
+  closeBtn.disabled = qrBusy || toClose === 0;
   var printBtn = document.getElementById('printQrBtn');
   printBtn.querySelector('.btn-label').textContent = '인쇄 · PDF로 저장 (' + toPrint + '명)';
   printBtn.disabled = toPrint === 0;
@@ -4249,18 +4251,22 @@ document.getElementById('printQrBtn').addEventListener('click', function(){
 
 // 생성: 체크한 학생 중 QR이 없거나 마감된 학생에게만 새 QR을 만든다
 document.getElementById('issueQrBtn').addEventListener('click', function(){
+  if (qrBusy) return;
   var sel = qrSelection();
   if (!sel || !qrList) return;
   var btn = this;
   var picks = qrCheckedStudents().filter(function(s){ return s.status !== '열림'; }).map(function(s){ return { cls: s.cls, number: s.number }; });
   if (!picks.length) return;
+  qrBusy = true;
   setQrBtnBusy(btn, true);
   gs.withSuccessHandler(function(res){
+    qrBusy = false;
     setQrBtnBusy(btn, false, '');
     if (sameQrSelection(sel)){ qrList = res; renderQrList(); } else updateQrActions();
     if (res.created > 0) syncAfterSave();
     showToast('QR ' + res.created + '개를 만들었어요.');
   }).withFailureHandler(function(){
+    qrBusy = false;
     setQrBtnBusy(btn, false, '');
     updateQrActions();
     showToast('QR을 만들지 못했어요. 다시 시도해주세요.', true);
@@ -4268,18 +4274,22 @@ document.getElementById('issueQrBtn').addEventListener('click', function(){
 });
 // 마감: 체크한 학생 중 열린 QR만 마감한다
 document.getElementById('closeQrBtn').addEventListener('click', function(){
+  if (qrBusy) return;
   var sel = qrSelection();
   if (!sel || !qrList) return;
   var btn = this;
   var picks = qrCheckedStudents().filter(function(s){ return s.status === '열림'; }).map(function(s){ return { cls: s.cls, number: s.number }; });
   if (!picks.length) return;
   if (!confirm('체크한 학생 ' + picks.length + '명의 열린 QR을 마감할까요?\n마감하면 그 QR을 찍어도 점수가 보이지 않아요.')) return;
+  qrBusy = true;
   btn.disabled = true;
   gs.withSuccessHandler(function(res){
+    qrBusy = false;
     if (sameQrSelection(sel)){ qrList = res; renderQrList(); } else updateQrActions();
     if (res.closed > 0) syncAfterSave();
     showToast('QR ' + res.closed + '개를 마감했어요.');
   }).withFailureHandler(function(){
+    qrBusy = false;
     updateQrActions();
     showToast('마감하지 못했어요. 다시 시도해주세요.', true);
   }).closeQrCodes(TEACHER_PW, sel.subject, sel.grade, picks);
