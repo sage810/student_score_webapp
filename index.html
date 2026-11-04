@@ -54,6 +54,7 @@
   .app{ width:100%; max-width:520px; }
   .screen{ display:none; }
   .screen.active{ display:block; animation: fadeUp .35s ease; }
+  body.qr-mode #backBtn, body.qr-mode #loginForm, body.qr-mode .brand-sub{ display:none; }
 
   @keyframes fadeUp{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:none; } }
 
@@ -447,7 +448,7 @@ function createMockRun(){
     // QR 미리보기: index.html?qr=demo 로 열면 홍길동(1-1-1)의 기술·가정 점수, ?qr=closed 는 마감 안내
     getStudentResultByQr: function(token){
       run(function(){
-        if (token === 'closed') return { ok:false, closed:true, error:'이 QR 코드는 마감되었어요. 아래에서 학년·반·번호로 조회해 보세요.' };
+        if (token === 'closed') return { ok:false, closed:true, error:'이 QR 코드는 마감되었어요. 선생님께 문의해주세요.' };
         if (token !== 'demo' && String(token).indexOf('mock') !== 0) return { ok:false, error:'QR 코드를 찾을 수 없어요. 선생님께 문의해주세요.' };
         return Object.assign(demoResult('1', '1', '1', '홍길동'), { qrSubject:'기술·가정' });
       });
@@ -840,7 +841,8 @@ window.addEventListener('focus', refreshOnReturn);
 
 /* ---- QR 로 열었을 때 (교사 화면 "학생 점수 조회 QR") ----
    주소의 ?qr=토큰 을 읽어 서버에 묻고, 열려 있으면 그 학생의 점수 화면을 바로 보여준다 (QR을 만든 과목만).
-   배포 환경에서는 화면이 iframe 안에서 돌아가 location 에 토큰이 없으므로 google.script.url 로 받는다. */
+   배포 환경에서는 화면이 iframe 안에서 돌아가 location 에 토큰이 없으므로 google.script.url 로 받는다.
+   QR 모드에서는 조회 폼·뒤로 가기를 숨겨 다른 학생 점수로 못 가게 한다. */
 function readQrToken(cb){
   if (typeof google !== 'undefined' && google.script && google.script.url){
     google.script.url.getLocation(function(loc){ cb((loc.parameter && loc.parameter.qr) || ''); });
@@ -867,7 +869,7 @@ function openByQr(token){
     showQrNotice('일시적인 오류로 점수를 불러오지 못했어요. 잠시 후 다시 시도해주세요.', true);
   }).getStudentResultByQr(token);
 }
-readQrToken(function(token){ if (token) openByQr(token); });
+readQrToken(function(token){ if (token){ document.body.classList.add('qr-mode'); openByQr(token); } });
 
 // 배포 환경에서는 교사 화면이 <배포 주소>?page=teacher 로 열림 (로컬 미리보기는 teacher.html 유지)
 gs.withSuccessHandler(function(url){
