@@ -635,6 +635,10 @@ function qrRows_(ss) {
   var sheet = ss.getSheetByName(QR_SHEET);
   return sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, QR_HEADER.length).getValues() : [];
 }
+// 발급일시는 텍스트로 쓰지만 시트가 날짜 셀로 바꿔 저장하므로, Date 로 읽히면 같은 형식의 문자열로 되돌린다.
+function qrIssuedAtText_(v) {
+  return v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') : String(v);
+}
 // 그 학년에서 과목을 듣는 반의 학생 전체(반 → 번호 순)와 학생별 QR 상태.
 // status: '열림'(마지막 열린 행의 토큰·발급일시) / '마감'(마지막 마감 행의 발급일시, 토큰 없음) / '없음'
 function qrStudents_(ss, subjects, subject, grade) {
@@ -660,7 +664,7 @@ function qrStudents_(ss, subjects, subject, grade) {
     return {
       cls: String(r[1]), number: String(r[2]), name: String(r[3]),
       status: e.open ? QR_OPEN : (e.closed ? QR_CLOSED : '없음'),
-      issuedAt: row ? String(row[6]) : '',
+      issuedAt: row ? qrIssuedAtText_(row[6]) : '',
       token: e.open ? String(e.open[0]) : ''
     };
   });
