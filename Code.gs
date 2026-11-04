@@ -26,8 +26,8 @@
  *   점수_과목명 : 과목명 | 학년 | 반 | 번호 | 이름 | <영역1> | <영역2> | ... | 합계  ("합계"는 맨 오른쪽 열, 영역 점수의 SUM 수식 — 결시·빈 칸은 합에서 빠짐. 영역이 추가되어도 합계 열 앞에 끼워져 항상 맨 오른쪽에 있음. 영역 이름을 "합계"로 짓지 말 것)  (과목명이 다르면 시트도 다름 — 예: "점수_기술·가정". 없으면 처음 저장할 때 자동으로 만들어지고, 예전 통합 "점수" 시트에 그 과목 기록이 있으면 자동으로 옮겨 옴. 시트 이름에 못 쓰는 글자 : \ / ? * [ ] 는 _ 로 바뀜. 빈 칸 = 미실시, "결시" = 응시·결시 관리에서 결시로 표시한 항목 — 총점 계산은 미실시와 동일하게 취급. 예전에 저장된 "결시:날짜" 형식도 결시로 인식하며, 저장하면 "결시"로 정리됨)
  *   (점수_과목명·결시명단_과목명 시트는 저장할 때마다 학년 → 반 → 번호 오름차순으로 정렬됨. 반·번호는 숫자로 비교해서 2반이 10반보다 앞)
  *   결시명단_과목명 : 영역 | 학년 | 반 | 번호 | 이름  — 그 과목에서 결시로 체크된 학생 목록 (과목마다 별도 시트. 응시·결시 관리에서 저장할 때마다 그 반·그 영역들 범위 안에서 다시 채워짐)
- *   QR코드 : 토큰 | 과목ID | 학년 | 반 | 번호 | 이름 | 발급일시 | 상태  — 교사 화면 "학생 점수 조회 QR"에서 반 학생마다 발급한 토큰.
- *          학생이 QR(<배포 주소>?qr=토큰)을 찍으면 상태가 "열림"일 때만 그 과목의 점수를 보여주고, "마감"이면 안내만 함. 마감한 뒤 다시 생성하면 새 토큰이 추가됨
+ *   QR코드 : 토큰 | 과목ID | 학년 | 반 | 번호 | 이름 | 발급일시 | 상태  — 교사 화면 "학생 점수 조회 QR"에서 학년 단위로 고른 학생마다 발급·학생별로 마감하는 토큰.
+ *          학생이 QR(<배포 주소>?qr=토큰)을 찍으면 상태가 "열림"일 때만 그 과목의 점수를 보여주고, "마감"이면 안내만 함(조회 폼은 없음). 마감한 뒤 다시 생성하면 새 토큰이 추가됨
  */
 
 var MAX_SUBJECTS = 5;
@@ -635,77 +635,107 @@ function qrRows_(ss) {
   var sheet = ss.getSheetByName(QR_SHEET);
   return sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, QR_HEADER.length).getValues() : [];
 }
-function qrMatches_(r, instance, grade, cls) {
-  return String(r[1]) === instance.id && String(r[2]) === String(grade) && String(r[3]) === String(cls);
-}
-// { open: 열린 QR 수, closed: 마감된 수, issuedAt: 열린 QR의 발급일시 }
-function qrStatus_(ss, instance, grade, cls) {
-  var open = 0, closed = 0, issuedAt = '';
+// 그 학년에서 과목을 듣는 반의 학생 전체(반 → 번호 순)와 학생별 QR 상태.
+// status: '열림'(마지막 열린 행의 토큰·발급일시) / '마감'(마지막 마감 행의 발급일시, 토큰 없음) / '없음'
+function qrStudents_(ss, subjects, subject, grade) {
+  var roster = ss.getSheetByName('명단');
+  var students = roster.getRange(2, 1, Math.max(roster.getLastRow() - 1, 0), 4).getValues()
+    .filter(function (r) {
+      if (String(r[0]) !== String(grade)) return false;
+      var inst = resolveSubjectInstance_(subjects, subject, grade, r[1]);
+      return !!inst && hasClass_(inst, grade, r[1]);
+    })
+    .sort(function (a, b) { return Number(a[1]) - Number(b[1]) || Number(a[2]) - Number(b[2]); });
+  var byKey = {};
   qrRows_(ss).forEach(function (r) {
-    if (!qrMatches_(r, instance, grade, cls)) return;
-    if (String(r[7]) === QR_OPEN) { open++; issuedAt = String(r[6]); } else closed++;
+    var key = [r[1], r[2], r[3], r[4]].map(String).join('|');
+    var e = byKey[key] || (byKey[key] = { open: null, closed: null });
+    if (String(r[7]) === QR_OPEN) e.open = r;
+    else if (String(r[7]) === QR_CLOSED) e.closed = r;
   });
-  return { open: open, closed: closed, issuedAt: issuedAt };
+  return students.map(function (r) {
+    var inst = resolveSubjectInstance_(subjects, subject, grade, r[1]);
+    var e = byKey[[inst.id, grade, r[1], r[2]].map(String).join('|')] || { open: null, closed: null };
+    var row = e.open || e.closed;
+    return {
+      cls: String(r[1]), number: String(r[2]), name: String(r[3]),
+      status: e.open ? QR_OPEN : (e.closed ? QR_CLOSED : '없음'),
+      issuedAt: row ? String(row[6]) : '',
+      token: e.open ? String(e.open[0]) : ''
+    };
+  });
 }
-function getQrStatus(password, subject, grade, cls) {
+function qrListResult_(ss, subjects, subject, grade) {
+  return {
+    subject: subject, grade: String(grade), url: ScriptApp.getService().getUrl(),
+    students: qrStudents_(ss, subjects, subject, grade)
+  };
+}
+// picks [{cls, number}] → { 'cls-number': true }
+function qrPickSet_(picks) {
+  var set = {};
+  (picks || []).forEach(function (p) { set[String(p.cls) + '-' + String(p.number)] = true; });
+  return set;
+}
+function getQrList(password, subject, grade) {
   var ss = ensureSheets_();
   if (!verifyPassword_(ss, password)) throw new Error('비밀번호가 올바르지 않습니다.');
-  var instance = resolveSubjectInstance_(getSubjects_(ss), subject, grade, cls);
-  return instance ? qrStatus_(ss, instance, grade, cls) : { open: 0, closed: 0, issuedAt: '' };
+  return qrListResult_(ss, getSubjects_(ss), subject, grade);
 }
-// 그 반의 학생마다 QR 토큰을 발급한다. 이미 열린 토큰이 있는 학생은 그대로 다시 쓴다(같은 QR을 다시 인쇄할 수 있게).
-function issueQrCodes(password, subject, grade, cls) {
+// 고른 학생 중 열린 토큰이 없는 학생에게만 새 토큰을 발급한다(열린 학생은 건너뜀). 새로 만든 수를 돌려준다.
+function issueQr_(ss, subjects, subject, grade, picks) {
+  var pick = qrPickSet_(picks);
+  var issuedAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+  var newRows = [];
+  qrStudents_(ss, subjects, subject, grade).forEach(function (st) {
+    if (!pick[st.cls + '-' + st.number] || st.status === QR_OPEN) return;
+    var inst = resolveSubjectInstance_(subjects, subject, grade, st.cls);
+    var token = Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+    newRows.push([token, inst.id, grade, st.cls, st.number, st.name, issuedAt, QR_OPEN]);
+  });
+  if (newRows.length) {
+    var sheet = ss.getSheetByName(QR_SHEET);
+    sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, QR_HEADER.length).setValues(newRows);
+  }
+  return newRows.length;
+}
+// 고른 학생의 열린 QR을 모두 마감한다. 마감된 QR을 찍으면 점수가 보이지 않는다. 마감한 행 수를 돌려준다.
+function closeQr_(ss, subjects, subject, grade, picks) {
+  var pick = qrPickSet_(picks);
+  var rows = qrRows_(ss);
+  var closed = 0;
+  var statusCol = rows.map(function (r) {
+    if (String(r[2]) === String(grade) && String(r[7]) === QR_OPEN && pick[String(r[3]) + '-' + String(r[4])]) {
+      var inst = resolveSubjectInstance_(subjects, subject, grade, r[3]);
+      if (inst && String(r[1]) === inst.id) { closed++; return [QR_CLOSED]; }
+    }
+    return [r[7]];
+  });
+  if (rows.length) ss.getSheetByName(QR_SHEET).getRange(2, QR_HEADER.length, rows.length, 1).setValues(statusCol);
+  return closed;
+}
+function issueQrCodes(password, subject, grade, picks) {
   var ss = ensureSheets_();
   if (!verifyPassword_(ss, password)) throw new Error('비밀번호가 올바르지 않습니다.');
-  var instance = resolveSubjectInstance_(getSubjects_(ss), subject, grade, cls);
-  if (!instance) throw new Error('해당 과목·학년·반을 찾을 수 없습니다.');
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    var roster = ss.getSheetByName('명단');
-    var students = roster.getRange(2, 1, Math.max(roster.getLastRow() - 1, 0), 4).getValues()
-      .filter(function (r) { return String(r[0]) === String(grade) && String(r[1]) === String(cls) && hasClass_(instance, grade, cls); })
-      .sort(function (a, b) { return Number(a[2]) - Number(b[2]); });
-    var open = {};
-    qrRows_(ss).forEach(function (r) { if (qrMatches_(r, instance, grade, cls) && String(r[7]) === QR_OPEN) open[String(r[4])] = r; });
-    var issuedAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
-    var newRows = [];
-    var out = students.map(function (r) {
-      var num = String(r[2]), had = open[num];
-      if (had) return { number: num, name: String(r[3]), token: String(had[0]) };
-      var token = Utilities.getUuid().replace(/-/g, '').slice(0, 20);
-      newRows.push([token, instance.id, r[0], r[1], r[2], r[3], issuedAt, QR_OPEN]);
-      return { number: num, name: String(r[3]), token: token };
-    });
-    if (newRows.length) {
-      var sheet = ss.getSheetByName(QR_SHEET);
-      sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, QR_HEADER.length).setValues(newRows);
-    }
-    return {
-      subject: subject, grade: String(grade), cls: String(cls), url: ScriptApp.getService().getUrl(),
-      students: out, created: newRows.length, status: qrStatus_(ss, instance, grade, cls)
-    };
+    var subjects = getSubjects_(ss);
+    var created = issueQr_(ss, subjects, subject, grade, picks);
+    return Object.assign(qrListResult_(ss, subjects, subject, grade), { created: created });
   } finally {
     lock.releaseLock();
   }
 }
-// 그 반의 열린 QR을 모두 마감한다. 마감된 QR을 찍으면 점수가 보이지 않는다.
-function closeQrCodes(password, subject, grade, cls) {
+function closeQrCodes(password, subject, grade, picks) {
   var ss = ensureSheets_();
   if (!verifyPassword_(ss, password)) throw new Error('비밀번호가 올바르지 않습니다.');
-  var instance = resolveSubjectInstance_(getSubjects_(ss), subject, grade, cls);
-  if (!instance) throw new Error('해당 과목·학년·반을 찾을 수 없습니다.');
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    var rows = qrRows_(ss);
-    var closed = 0;
-    var statusCol = rows.map(function (r) {
-      if (qrMatches_(r, instance, grade, cls) && String(r[7]) === QR_OPEN) { closed++; return [QR_CLOSED]; }
-      return [r[7]];
-    });
-    if (rows.length) ss.getSheetByName(QR_SHEET).getRange(2, QR_HEADER.length, rows.length, 1).setValues(statusCol);
-    return { closed: closed, status: qrStatus_(ss, instance, grade, cls) };
+    var subjects = getSubjects_(ss);
+    var closed = closeQr_(ss, subjects, subject, grade, picks);
+    return Object.assign(qrListResult_(ss, subjects, subject, grade), { closed: closed });
   } finally {
     lock.releaseLock();
   }
@@ -716,7 +746,7 @@ function getStudentResultByQr(token) {
   var t = String(token || '').trim();
   var row = t ? qrRows_(ss).filter(function (r) { return String(r[0]) === t; })[0] : null;
   if (!row) return { ok: false, error: 'QR 코드를 찾을 수 없어요. 선생님께 문의해주세요.' };
-  if (String(row[7]) !== QR_OPEN) return { ok: false, closed: true, error: '이 QR 코드는 마감되었어요. 아래에서 학년·반·번호로 조회해 보세요.' };
+  if (String(row[7]) !== QR_OPEN) return { ok: false, closed: true, error: '이 QR 코드는 마감되었어요. 선생님께 문의해주세요.' };
   var instance = getSubjects_(ss).filter(function (s) { return s.id === String(row[1]); })[0];
   var res = studentResult_(ss, row[2], row[3], row[4], '');
   if (!res.ok) return res;
