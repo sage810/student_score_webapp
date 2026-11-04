@@ -2052,7 +2052,7 @@ function refreshFromSheet(count){
     roster: currentRosterCtx ? { grade: currentRosterCtx.grade, cls: currentRosterCtx.class } : null,
     compare: compareData ? document.getElementById('compareDomainSelect').value : null,
     notice: noticeData ? document.getElementById('noticeDomainSelect').value : null,
-    qr: qrSelection()
+    qr: (function(){ var s = qrSelection(); return s ? { subject: s.subject, grade: s.grade, checked: Object.keys(qrChecked) } : null; })()
   };
   gs.withSuccessHandler(function(cfg){
     applyConfigToForm(cfg);
@@ -2066,7 +2066,11 @@ function refreshFromSheet(count){
       loadRosterView(keep.roster.grade, keep.roster.cls);
     if (keep.compare !== null){ restoreSelect('compareDomainSelect', keep.compare); loadCompareView(); }
     if (keep.notice !== null){ restoreSelect('noticeDomainSelect', keep.notice); loadNoticeView(selectedNoticeSubject); }
-    if (keep.qr && selectedQrSubject === keep.qr.subject && restoreSelect('qrGradeSelect', keep.qr.grade)) loadQrList();
+    if (keep.qr && selectedQrSubject === keep.qr.subject && restoreSelect('qrGradeSelect', keep.qr.grade)){
+      qrChecked = {};
+      keep.qr.checked.forEach(function(k){ qrChecked[k] = true; });
+      loadQrList();
+    }
     showToast(count ? '구글 시트에서 바뀐 내용 ' + count + '건을 반영했어요.' : '구글 시트의 내용을 다시 불러왔어요.');
   }).withFailureHandler(function(){
     showToast('구글 시트의 변경을 불러오지 못했어요.', true);
@@ -4082,10 +4086,11 @@ function resetQrOutput(){
 function loadQrList(){
   var sel = qrSelection();
   if (!sel) return;
+  document.getElementById('qrStatus').textContent = 'QR 목록을 불러오는 중...';
   gs.withSuccessHandler(function(res){
     if (sameQrSelection(sel)){ qrList = res; renderQrList(); }
   }).withFailureHandler(function(){
-    document.getElementById('qrStatus').textContent = 'QR 목록을 불러오지 못했어요.';
+    if (sameQrSelection(sel)) document.getElementById('qrStatus').textContent = 'QR 목록을 불러오지 못했어요.';
   }).getQrList(TEACHER_PW, sel.subject, sel.grade);
 }
 function renderQrList(){
@@ -4120,7 +4125,84 @@ function renderQrList(){
     '</tr>';
   }).join('');
   wrap.hidden = false; actions.hidden = false; quick.hidden = false;
+
+  var clsList = Object.keys(classes).sort(function(a, b){ return Number(a) - Number(b); });
+  quick.innerHTML = '빠른 선택: ' +
+    '<button type="button" class="qr-quick-btn" data-mode="all">전체</button>' +
+    '<button type="button" class="qr-quick-btn" data-mode="open">열린 QR만</button>' +
+    '<button type="button" class="qr-quick-btn" data-mode="needs">없음·마감만</button>' +
+    clsList.map(function(c){ return '<button type="button" class="qr-quick-btn" data-mode="cls" data-cls="' + escapeHtml(c) + '">' + escapeHtml(c) + '반</button>'; }).join('') +
+    '<button type="button" class="qr-quick-btn" data-mode="none">선택 해제</button>';
+
+  // 목록에 없는 학생의 체크는 지운다
+  var present = {};
+  students.forEach(function(stu){ present[qrKey(stu)] = true; });
+  Object.keys(qrChecked).forEach(function(k){ if (!present[k]) delete qrChecked[k]; });
+  updateQrActions();
 }
+
+// 체크한 학생 목록
+function qrCheckedStudents(){
+  if (!qrList) return [];
+  return qrList.students.filter(function(s){ return qrChecked[qrKey(s)]; });
+}
+// 선택 개수·버튼 라벨/활성 상태·머리글 체크박스를 체크 상태에 맞춘다
+function updateQrActions(){
+  var sel = qrCheckedStudents();
+  var toClose = sel.filter(function(s){ return s.status === '열림'; }).length;
+  var toIssue = sel.length - toClose;
+  var toPrint = toClose;
+  document.getElementById('qrSelCount').textContent = '선택 ' + sel.length + '명';
+  var issueBtn = document.getElementById('issueQrBtn');
+  issueBtn.querySelector('.btn-label').textContent = '생성 (' + toIssue + '명)';
+  issueBtn.disabled = toIssue === 0;
+  var closeBtn = document.getElementById('closeQrBtn');
+  closeBtn.textContent = '마감 (' + toClose + '명)';
+  closeBtn.disabled = toClose === 0;
+  var printBtn = document.getElementById('printQrBtn');
+  printBtn.querySelector('.btn-label').textContent = '인쇄 · PDF로 저장 (' + toPrint + '명)';
+  printBtn.disabled = toPrint === 0;
+  var total = qrList ? qrList.students.length : 0;
+  var all = document.getElementById('qrCheckAll');
+  all.checked = total > 0 && sel.length === total;
+  all.indeterminate = sel.length > 0 && sel.length < total;
+}
+// 빠른 선택: mode 'all' | 'open'(열린 QR만) | 'needs'(없음·마감만) | 'cls'(그 반) | 'none'
+function qrQuickSelect(mode, cls){
+  qrChecked = {};
+  if (qrList && mode !== 'none'){
+    qrList.students.forEach(function(stu){
+      var hit = mode === 'all' ||
+        (mode === 'open' && stu.status === '열림') ||
+        (mode === 'needs' && stu.status !== '열림') ||
+        (mode === 'cls' && String(stu.cls) === String(cls));
+      if (hit) qrChecked[qrKey(stu)] = true;
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#qrTableBody tr'), function(tr){
+    tr.querySelector('.qr-row-check').checked = !!qrChecked[tr.getAttribute('data-key')];
+  });
+  updateQrActions();
+}
+document.getElementById('qrQuick').addEventListener('click', function(e){
+  var btn = e.target.closest ? e.target.closest('.qr-quick-btn') : null;
+  if (btn) qrQuickSelect(btn.getAttribute('data-mode'), btn.getAttribute('data-cls'));
+});
+document.getElementById('qrTableBody').addEventListener('change', function(e){
+  if (!e.target.classList.contains('qr-row-check')) return;
+  var key = e.target.closest('tr').getAttribute('data-key');
+  if (e.target.checked) qrChecked[key] = true; else delete qrChecked[key];
+  updateQrActions();
+});
+document.getElementById('qrCheckAll').addEventListener('change', function(){
+  var on = this.checked;
+  Array.prototype.forEach.call(document.querySelectorAll('#qrTableBody tr'), function(tr){
+    var key = tr.getAttribute('data-key');
+    tr.querySelector('.qr-row-check').checked = on;
+    if (on) qrChecked[key] = true; else delete qrChecked[key];
+  });
+  updateQrActions();
+});
 
 // QR에 넣을 주소: 배포 주소?qr=토큰. 로컬 미리보기(배포 주소 없음)에서는 index.html?qr=토큰
 function qrLink(url, token){
@@ -4152,15 +4234,55 @@ function setQrBtnBusy(btn, busy, label){
 }
 // 인쇄: 결시자 수행안내와 같은 폼텍 QR-3990 라벨지(28칸)·인쇄 영역·배율 안내 창을 쓴다.
 document.getElementById('printQrBtn').addEventListener('click', function(){
-  if (!qrList) return;
+  var list = qrCheckedStudents().filter(function(s){ return s.status === '열림'; });
+  if (!list.length) return;
+  if (typeof qrcode === 'undefined'){ showToast('QR 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인해주세요.', true); return; }
   var pages = '';
-  for (var i = 0; i < qrList.students.length; i += 28){
-    var cells = qrList.students.slice(i, i + 28).map(function(stu){ return qrCardHtml(qrList, stu, 'qr-cell'); });
+  for (var i = 0; i < list.length; i += 28){
+    var cells = list.slice(i, i + 28).map(function(stu){ return qrCardHtml(qrList, stu, 'qr-cell'); });
     while (cells.length < 28) cells.push('<div class="qr-cell blank"></div>');
     pages += '<div class="notice-page">' + cells.join('') + '</div>';
   }
   document.getElementById('noticePrintArea').innerHTML = pages;
   showPrintGuide(this);
+});
+
+// 생성: 체크한 학생 중 QR이 없거나 마감된 학생에게만 새 QR을 만든다
+document.getElementById('issueQrBtn').addEventListener('click', function(){
+  var sel = qrSelection();
+  if (!sel || !qrList) return;
+  var btn = this;
+  var picks = qrCheckedStudents().filter(function(s){ return s.status !== '열림'; }).map(function(s){ return { cls: s.cls, number: s.number }; });
+  if (!picks.length) return;
+  setQrBtnBusy(btn, true);
+  gs.withSuccessHandler(function(res){
+    setQrBtnBusy(btn, false, '');
+    if (sameQrSelection(sel)){ qrList = res; renderQrList(); } else updateQrActions();
+    if (res.created > 0) syncAfterSave();
+    showToast('QR ' + res.created + '개를 만들었어요.');
+  }).withFailureHandler(function(){
+    setQrBtnBusy(btn, false, '');
+    updateQrActions();
+    showToast('QR을 만들지 못했어요. 다시 시도해주세요.', true);
+  }).issueQrCodes(TEACHER_PW, sel.subject, sel.grade, picks);
+});
+// 마감: 체크한 학생 중 열린 QR만 마감한다
+document.getElementById('closeQrBtn').addEventListener('click', function(){
+  var sel = qrSelection();
+  if (!sel || !qrList) return;
+  var btn = this;
+  var picks = qrCheckedStudents().filter(function(s){ return s.status === '열림'; }).map(function(s){ return { cls: s.cls, number: s.number }; });
+  if (!picks.length) return;
+  if (!confirm('체크한 학생 ' + picks.length + '명의 열린 QR을 마감할까요?\n마감하면 그 QR을 찍어도 점수가 보이지 않아요.')) return;
+  btn.disabled = true;
+  gs.withSuccessHandler(function(res){
+    if (sameQrSelection(sel)){ qrList = res; renderQrList(); } else updateQrActions();
+    if (res.closed > 0) syncAfterSave();
+    showToast('QR ' + res.closed + '개를 마감했어요.');
+  }).withFailureHandler(function(){
+    updateQrActions();
+    showToast('마감하지 못했어요. 다시 시도해주세요.', true);
+  }).closeQrCodes(TEACHER_PW, sel.subject, sel.grade, picks);
 });
 
 /* ---- 9. 엑셀 파일 다운로드 (학교 제출용 양식: 과목|반|번호|성명 + 영역별 만점/점수) ---- */
