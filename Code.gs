@@ -295,10 +295,16 @@ function cleanStep_(v) {
 }
 
 function getDomainsForSubject_(ss, subjectId) {
+  return domainsOf_(readDomainRows_(ss), subjectId);
+}
+// "영역" 시트의 데이터 행 전체 (학생 조회는 과목이 여럿이어도 이것을 한 번만 읽는다)
+function readDomainRows_(ss) {
   var domSheet = ss.getSheetByName('영역');
   var lastRow = domSheet.getLastRow();
-  if (lastRow < 2) return [];
-  return domSheet.getRange(2, 1, lastRow - 1, 5).getValues()
+  return lastRow < 2 ? [] : domSheet.getRange(2, 1, lastRow - 1, 5).getValues();
+}
+function domainsOf_(domainRows, subjectId) {
+  return domainRows
     .filter(function (r) { return r[0] === subjectId && r[1]; })
     .map(function (r) {
       return { name: String(r[1]), max: Number(r[2]) || 0, group: String(r[3] || ''), step: cleanStep_(r[4]) };
@@ -504,48 +510,132 @@ function getSheetSnapshot(password, known) {
 
 var isScored_ = function (v) { return v !== '' && v !== null && v !== undefined && !isNaN(v); };
 
-/* ---------- 학생용 ---------- */
+/* ---------- 학생용 ----------
+   학생 조회는 반 전체가 한꺼번에 몰리고, 앱이 "나로 실행"이라 모든 학생 요청이 배포자 계정 하나의 동시 실행(최대 30개)을 나눠 쓴다.
+   그래서 실행 한 번이 짧게 끝나도록 시트를 되도록 적게 읽는다.
+   - 시트 점검(ensureSheets_)은 필요한 시트가 하나라도 없을 때만 한다 (교사 화면은 늘 점검한다).
+   - 학년·반·번호 목록과, 반 단위로 읽은 시트 내용을 스크립트 캐시에 60초 담아 같은 반 학생들이 나눠 쓴다.
+   - 교사가 앱에서 저장하거나(저장 함수의 bumpStudentCache_) 시트를 직접 고치면(onEdit) 캐시 "세대"를 바꿔 다음 조회부터 새로 읽는다.
+     행 삭제·정렬처럼 onEdit 이 돌지 않는 변경은 늦어도 60초 뒤에 보인다.
+   - QR 토큰 상태(열림/마감)는 캐시하지 않는다. 마감은 바로 반영된다. */
+var STUDENT_CACHE_TTL = 60;
+var STUDENT_GEN_KEY = 'stu:gen';
+var STUDENT_GEN_TTL = 21600; // 캐시가 허용하는 최대(6시간). 세대 값이 캐시에서 사라지면 새 세대로 시작하므로 옛 값은 쓰이지 않는다
+var STUDENT_SHEETS = ['설정', '과목', '영역', '명단', QR_SHEET];
+
+function studentSs_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var missing = STUDENT_SHEETS.some(function (name) { return !ss.getSheetByName(name); });
+  return missing ? ensureSheets_() : ss;
+}
+function studentCache_() {
+  return CacheService.getScriptCache();
+}
+function studentCacheGen_() {
+  var cache = studentCache_();
+  var gen = cache.get(STUDENT_GEN_KEY);
+  if (!gen) {
+    gen = String(Date.now());
+    cache.put(STUDENT_GEN_KEY, gen, STUDENT_GEN_TTL);
+  }
+  return gen;
+}
+// 학생 조회 캐시를 통째로 버린다(세대만 바꾸면 옛 키는 다시 쓰이지 않고 60초 안에 사라진다). 실패해도 저장을 막지 않는다.
+function bumpStudentCache_() {
+  try {
+    studentCache_().put(STUDENT_GEN_KEY, String(Date.now()) + Math.random().toString(36).slice(2, 6), STUDENT_GEN_TTL);
+  } catch (e) {}
+}
+// 구글 시트에서 직접 고쳤을 때 도는 단순 트리거(설정 필요 없음). 학생 조회가 고친 값을 바로 보게 한다.
+function onEdit(e) {
+  bumpStudentCache_();
+}
+// key 로 캐시에서 꺼내고, 없으면 build() 로 만들어 넣는다. 캐시를 못 쓰면(서비스 오류·100KB 초과) 만든 값을 그대로 돌려준다.
+function studentCached_(key, build) {
+  var fullKey = null;
+  try {
+    fullKey = 'stu:' + studentCacheGen_() + ':' + key;
+    var hit = studentCache_().get(fullKey);
+    if (hit) return JSON.parse(hit);
+  } catch (e) {
+    fullKey = null;
+  }
+  var value = build();
+  if (fullKey) {
+    try { studentCache_().put(fullKey, JSON.stringify(value), STUDENT_CACHE_TTL); } catch (e) {}
+  }
+  return value;
+}
 
 function getRosterOptions() {
-  var ss = ensureSheets_();
-  var roster = ss.getSheetByName('명단');
-  var data = roster.getRange(2, 1, Math.max(roster.getLastRow() - 1, 0), 4).getValues();
-  var tree = {};
-  data.forEach(function (r) {
-    var g = String(r[0]), c = String(r[1]), n = String(r[2]);
-    if (!g) return;
-    tree[g] = tree[g] || {};
-    tree[g][c] = tree[g][c] || {};
-    tree[g][c][n] = true;
-  });
-  var grades = Object.keys(tree).sort(function (a, b) { return Number(a) - Number(b); });
-  var cfg = getCfgMap_(ss);
-  var subjects = getSubjects_(ss);
-  var result = {
-    grades: grades, byGrade: {},
-    year: cfg['연도'], semester: cfg['학기'],
-    subjectNames: subjects.map(function (s) { return s.name; })
-  };
-  grades.forEach(function (g) {
-    var classes = Object.keys(tree[g]).sort(function (a, b) { return Number(a) - Number(b); });
-    result.byGrade[g] = { classes: classes, byClass: {} };
-    classes.forEach(function (c) {
-      result.byGrade[g].byClass[c] = Object.keys(tree[g][c]).sort(function (a, b) { return Number(a) - Number(b); });
+  return studentCached_('roster', function () {
+    var ss = studentSs_();
+    var roster = ss.getSheetByName('명단');
+    var data = roster.getRange(2, 1, Math.max(roster.getLastRow() - 1, 0), 4).getValues();
+    var tree = {};
+    data.forEach(function (r) {
+      var g = String(r[0]), c = String(r[1]), n = String(r[2]);
+      if (!g) return;
+      tree[g] = tree[g] || {};
+      tree[g][c] = tree[g][c] || {};
+      tree[g][c][n] = true;
     });
+    var grades = Object.keys(tree).sort(function (a, b) { return Number(a) - Number(b); });
+    var cfg = getCfgMap_(ss);
+    var subjects = getSubjects_(ss);
+    var result = {
+      grades: grades, byGrade: {},
+      year: cfg['연도'], semester: cfg['학기'],
+      subjectNames: subjects.map(function (s) { return s.name; })
+    };
+    grades.forEach(function (g) {
+      var classes = Object.keys(tree[g]).sort(function (a, b) { return Number(a) - Number(b); });
+      result.byGrade[g] = { classes: classes, byClass: {} };
+      classes.forEach(function (c) {
+        result.byGrade[g].byClass[c] = Object.keys(tree[g][c]).sort(function (a, b) { return Number(a) - Number(b); });
+      });
+    });
+    return result;
   });
-  return result;
+}
+
+// 한 반의 조회에 필요한 시트 내용: { year, semester, students: [[학년,반,번호,이름]...],
+//   subjects: [{ name, declaredTotal, domains: [{ name, max, group }], header: [...], rows: [그 반의 점수 행...] }] }
+// 같은 반 학생들이 캐시로 나눠 쓴다. 영역 시트는 과목이 여럿이어도 한 번만 읽는다.
+function classBundle_(grade, cls) {
+  grade = String(grade);
+  cls = String(cls);
+  return studentCached_('class:' + grade + '-' + cls, function () {
+    var ss = studentSs_();
+    var roster = ss.getSheetByName('명단');
+    var students = roster.getRange(2, 1, Math.max(roster.getLastRow() - 1, 0), 4).getValues().filter(function (r) {
+      return String(r[0]) === grade && String(r[1]) === cls;
+    });
+    var cfg = getCfgMap_(ss);
+    var domainRows = readDomainRows_(ss);
+    // "수업 과목 설정"에서 이 반이 연결된 과목이 이 반 학생이 듣는 과목이다.
+    var subjects = getSubjects_(ss).filter(function (s) { return hasClass_(s, grade, cls); }).map(function (instance) {
+      var scores = readScores_(ss, instance.name); // 과목마다 다른 시트
+      return {
+        name: instance.name,
+        declaredTotal: instance.declaredTotal || 0,
+        domains: domainsOf_(domainRows, instance.id).map(function (d) { return { name: d.name, max: d.max, group: d.group }; }),
+        header: scores.header,
+        rows: scores.data.filter(function (sr) {
+          return String(sr[0]) === instance.name && String(sr[1]) === grade && String(sr[2]) === cls;
+        })
+      };
+    });
+    return { year: cfg['연도'], semester: cfg['학기'], students: students, subjects: subjects };
+  });
 }
 
 function getStudentResult(grade, cls, number, name) {
-  return studentResult_(ensureSheets_(), grade, cls, number, name);
+  return studentResult_(grade, cls, number, name);
 }
-function studentResult_(ss, grade, cls, number, name) {
-  var roster = ss.getSheetByName('명단');
-  var data = roster.getRange(2, 1, Math.max(roster.getLastRow() - 1, 0), 4).getValues();
-
-  var matches = data.filter(function (r) {
-    return String(r[0]) === String(grade) && String(r[1]) === String(cls) && String(r[2]) === String(number);
-  });
+function studentResult_(grade, cls, number, name) {
+  var bundle = classBundle_(grade, cls);
+  var matches = bundle.students.filter(function (r) { return String(r[2]) === String(number); });
   if (matches.length === 0) {
     return { ok: false, error: '해당 학년/반/번호의 학생을 찾을 수 없습니다.' };
   }
@@ -555,45 +645,30 @@ function studentResult_(ss, grade, cls, number, name) {
   if (nameMatches.length === 0) {
     return { ok: false, error: '이름이 일치하지 않습니다. 학년·반·번호와 이름을 다시 확인해주세요.' };
   }
-
-  var cfg = getCfgMap_(ss);
-  // "수업 과목 설정"에서 이 학생의 학급이 연결된 과목이 이 학생이 듣는 과목이다.
-  var studentSubjects = getSubjects_(ss).filter(function (s) {
-    return hasClass_(s, grade, cls);
-  });
-  if (studentSubjects.length === 0) {
+  if (bundle.subjects.length === 0) {
     return { ok: false, error: '이 학생에게 연결된 수업 과목이 아직 없습니다.' };
   }
 
   var studentName = nameMatches[0][3];
-  var subjects = studentSubjects.map(function (instance) {
-    var subjectName = instance.name;
-    var scores = readScores_(ss, subjectName); // 과목마다 다른 시트
-    var scoreData = scores.data;
-    var scoreHeader = scores.header;
-    var domainDefs = getDomainsForSubject_(ss, instance.id);
-
+  var subjects = bundle.subjects.map(function (subj) {
     var scoreRow = null;
-    for (var j = 0; j < scoreData.length; j++) {
-      var sr = scoreData[j];
-      if (String(sr[0]) === subjectName && String(sr[1]) === String(grade) && String(sr[2]) === String(cls) && String(sr[3]) === String(number)) {
-        scoreRow = sr;
+    for (var j = 0; j < subj.rows.length; j++) {
+      if (String(subj.rows[j][3]) === String(number)) {
+        scoreRow = subj.rows[j];
         break;
       }
     }
 
     // 점수가 없는 영역: 같은 반에 점수가 있는 학생이 있으면 "미실시"(반은 이미 했음), 아무도 없으면 "예정"
-    var domains = domainDefs.map(function (d) {
-      var colIdx = scoreHeader.indexOf(d.name);
+    var domains = subj.domains.map(function (d) {
+      var colIdx = subj.header.indexOf(d.name);
       var raw = (scoreRow && colIdx >= 0) ? scoreRow[colIdx] : '';
       var done = isScored_(raw);
       var state;
       if (done) {
         state = 'done';
       } else {
-        var classScored = colIdx >= 0 && scoreData.some(function (r) {
-          return String(r[0]) === subjectName && String(r[1]) === String(grade) && String(r[2]) === String(cls) && isScored_(r[colIdx]);
-        });
+        var classScored = colIdx >= 0 && subj.rows.some(function (r) { return isScored_(r[colIdx]); });
         state = classScored ? 'notdone' : 'upcoming';
       }
       return { name: d.name, max: d.max, group: d.group, score: done ? Number(raw) : null, done: done, state: state };
@@ -604,12 +679,12 @@ function studentResult_(ss, grade, cls, number, name) {
     var fullMax = domains.reduce(function (sum, d) { return sum + d.max; }, 0);
 
     return {
-      subject: subjectName,
+      subject: subj.name,
       domains: domains,
       total: total,
       totalMax: totalMax,
       fullMax: fullMax,
-      declaredTotal: instance.declaredTotal || 0,
+      declaredTotal: subj.declaredTotal,
       doneCount: domains.filter(function (d) { return d.done; }).length,
       notDoneCount: domains.filter(function (d) { return d.state === 'notdone'; }).length,
       upcomingCount: domains.filter(function (d) { return d.state === 'upcoming'; }).length,
@@ -619,8 +694,8 @@ function studentResult_(ss, grade, cls, number, name) {
 
   return {
     ok: true,
-    year: cfg['연도'],
-    semester: cfg['학기'],
+    year: bundle.year,
+    semester: bundle.semester,
     grade: grade,
     class: cls,
     number: number,
@@ -746,13 +821,13 @@ function closeQrCodes(password, subject, grade, picks) {
 }
 // 학생이 QR을 찍었을 때: 토큰이 열려 있으면 그 학생의 점수를, QR을 만든 과목만 담아 돌려준다.
 function getStudentResultByQr(token) {
-  var ss = ensureSheets_();
+  var ss = studentSs_();
   var t = String(token || '').trim();
   var row = t ? qrRows_(ss).filter(function (r) { return String(r[0]) === t; })[0] : null;
   if (!row) return { ok: false, error: 'QR 코드를 찾을 수 없어요. 선생님께 문의해주세요.' };
   if (String(row[7]) !== QR_OPEN) return { ok: false, closed: true, error: '이 QR 코드는 마감되었어요. 선생님께 문의해주세요.' };
   var instance = getSubjects_(ss).filter(function (s) { return s.id === String(row[1]); })[0];
-  var res = studentResult_(ss, row[2], row[3], row[4], '');
+  var res = studentResult_(row[2], row[3], row[4], '');
   if (!res.ok) return res;
   if (instance) res.subjects = res.subjects.filter(function (s) { return s.subject === instance.name; });
   if (!res.subjects.length) return { ok: false, error: '이 QR 코드의 과목이 더 이상 없어요. 선생님께 문의해주세요.' };
@@ -793,6 +868,7 @@ function saveTeacherConfig(password, cfg) {
     ]);
     return { ok: true };
   } finally {
+    bumpStudentCache_(); // 학생 조회 캐시를 비워 다음 조회부터 새 값을 읽게 한다
     lock.releaseLock();
   }
 }
@@ -824,6 +900,7 @@ function saveSubjects(password, subjects) {
     }
     return { ok: true };
   } finally {
+    bumpStudentCache_(); // 학생 조회 캐시를 비워 다음 조회부터 새 값을 읽게 한다
     lock.releaseLock();
   }
 }
@@ -874,6 +951,7 @@ function saveDomains(password, subjectId, domains) {
     }
     return { ok: true };
   } finally {
+    bumpStudentCache_(); // 학생 조회 캐시를 비워 다음 조회부터 새 값을 읽게 한다
     lock.releaseLock();
   }
 }
@@ -1022,6 +1100,7 @@ function saveClassScores(password, subject, grade, cls, students) {
     if (resolvedAbsences.length) removeResolvedAbsences_(ss, subject, grade, cls, resolvedAbsences);
     return { ok: true, savedAt: new Date().toISOString() };
   } finally {
+    bumpStudentCache_(); // 학생 조회 캐시를 비워 다음 조회부터 새 값을 읽게 한다
     lock.releaseLock();
   }
 }
@@ -1063,6 +1142,7 @@ function saveRosterForClass(password, grade, cls, students) {
     }
     return { ok: true };
   } finally {
+    bumpStudentCache_(); // 학생 조회 캐시를 비워 다음 조회부터 새 값을 읽게 한다
     lock.releaseLock();
   }
 }
@@ -1156,6 +1236,7 @@ function saveAttendanceForClass(password, subject, grade, cls, students, memos) 
 
     return { ok: true };
   } finally {
+    bumpStudentCache_(); // 학생 조회 캐시를 비워 다음 조회부터 새 값을 읽게 한다
     lock.releaseLock();
   }
 }
