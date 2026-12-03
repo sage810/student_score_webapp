@@ -407,6 +407,7 @@
   .roster-row{ display:flex; align-items:center; gap:8px; }
   .roster-row .roster-num-input{ width:76px; flex-shrink:0; text-align:center; }
   .roster-row .roster-name-input{ flex:1; min-width:0; }
+  .roster-row-labels[hidden]{ display:none; }
   .roster-row-labels{ display:flex; gap:8px; margin-bottom:2px; }
   .roster-row-labels span{ font-size:12px; font-weight:600; color:var(--ink-soft); }
   .roster-row-labels .lbl-roster-num{ width:76px; flex-shrink:0; text-align:center; }
@@ -463,10 +464,12 @@
   .notice-item .ni-domain{ flex:1; min-width:0; font-weight:700; overflow-wrap:break-word; }
   .notice-item .ni-who{ flex-shrink:0; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
 
-  /* 결시자 수행안내 인쇄용: 폼텍 QR-3990 라벨지(A4, 40×40mm 28칸 = 가로 4 × 세로 7)에 한 칸씩. 화면에서는 숨기고 인쇄할 때만 보인다.
-     라벨 위치(폼텍 공식 규격): 위 여백 7mm, 양쪽 여백 20.5mm, 가로 간격 43mm(라벨 40 + 틈 3), 세로 간격 40mm(틈 없음).
-     위치를 맞추려고 이 페이지만 용지 여백 0(@page notice3990)이고, 인쇄 창의 배율은 100%(기본값)여야 한다.
-     라벨이 이미 잘려 있어 칸 테두리는 그리지 않고, 프린터의 1~2mm 어긋남에 글자가 잘리지 않게 안쪽 여백을 둔다. */
+  /* 결시자 수행안내·학생 점수 조회 QR 인쇄용. 화면에서는 숨기고 인쇄할 때만 보인다. 용지는 두 가지다.
+     ① 폼텍 QR-3990 라벨지(.notice-page 기본, A4 40×40mm 28칸 = 가로 4 × 세로 7). QR 인쇄는 늘 이것을 쓴다.
+        라벨 위치(폼텍 공식 규격): 위 여백 7mm, 양쪽 여백 20.5mm, 가로 간격 43mm(라벨 40 + 틈 3), 세로 간격 40mm(틈 없음).
+        위치를 맞추려고 이 페이지만 용지 여백 0(@page notice3990)이고, 인쇄 창의 배율은 100%(기본값)여야 한다.
+        라벨이 이미 잘려 있어 칸 테두리는 그리지 않고, 프린터의 1~2mm 어긋남에 글자가 잘리지 않게 안쪽 여백을 둔다.
+     ② 일반 A4(.notice-page.a4, 한 장 = 행×열칸, 교사가 고름). 결시자 수행안내에서만 고를 수 있다. 아래 ".a4" 규칙들이 ①을 덮어쓴다. */
   #noticePrintArea{ display:none; }
   .notice-page{
     page:notice3990;
@@ -491,6 +494,38 @@
   .nc-who{ margin-top:auto; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:1.5mm; }
   .nc-class{ font-weight:700; }
   .nc-name{ font-size:10pt; font-weight:800; line-height:1.15; }
+  /* ② 일반 A4: --nc-cols·--nc-rows·--nc-scale은 PDF 만들 때 .notice-page에 넣는다. 3×3일 때 --nc-scale이 1이고, 칸이 작아지면 글자·여백도 같은 비율로 줄어든다. */
+  .notice-page.a4{
+    page:auto; width:170mm; height:240mm; margin:0 auto; padding:0;
+    grid-template-columns:repeat(var(--nc-cols, 3), 1fr); grid-template-rows:repeat(var(--nc-rows, 3), 1fr); column-gap:0;
+  }
+  .a4 .notice-cell{
+    width:auto; height:auto; min-width:0; min-height:0;
+    border:0 dashed #444; border-right-width:0.4mm; border-bottom-width:0.4mm; padding:calc(3.5mm * var(--nc-scale, 1)) calc(3mm * var(--nc-scale, 1));
+    gap:calc(1.6mm * var(--nc-scale, 1)); font-size:calc(10pt * var(--nc-scale, 1)); line-height:1.35;
+  }
+  .a4 .notice-cell > *{ flex-shrink:1; }
+  /* 칸 사이 선이 두 겹으로 겹치지 않게 칸마다 오른쪽·아래 선만 긋고, 맨 윗줄은 위 선·맨 왼쪽 줄은 왼쪽 선을 더한다.
+     빈 칸은 항상 채운 칸 뒤에만 오므로, 채운 칸의 위·왼쪽 선은 이웃 칸이나 nc-top·nc-left가 그어 준다. */
+  .a4 .notice-cell.nc-top{ border-top-width:0.4mm; }
+  .a4 .notice-cell.nc-left{ border-left-width:0.4mm; }
+  .a4 .notice-cell.blank{ border-color:transparent; }
+  .nc-row{ display:flex; gap:1.5mm; }
+  .nc-row .nc-k{ flex-shrink:0; font-weight:700; }
+  .nc-row .nc-v{ min-width:0; overflow-wrap:anywhere; }
+  .a4 .nc-badge{ font-size:calc(10.5pt * var(--nc-scale, 1)); margin:0.5mm 0; }
+  .a4 .nc-memo{ display:block; -webkit-line-clamp:none; line-clamp:none; overflow:visible; }
+  .a4 .nc-line{ gap:1.5mm; }
+  .a4 .nc-line .nc-fill{ min-height:calc(4mm * var(--nc-scale, 1)); }
+  .a4 .nc-class{ margin-top:auto; }
+  .a4 .nc-name{ font-size:calc(16pt * var(--nc-scale, 1)); line-height:1.35; }
+  /* 용지 고르기, 일반 A4일 때 한 장 칸 수: 행 [ ] × 열 [ ] */
+  .picker-row .field.notice-paper-field{ width:auto; }
+  .picker-row .field.notice-grid-field{ width:auto; }
+  .notice-grid-field[hidden]{ display:none; }
+  .notice-grid-inputs{ display:flex; align-items:center; gap:8px; }
+  .notice-grid-inputs input{ width:64px; text-align:center; }
+  .notice-grid-inputs span{ font-size:13px; color:var(--ink-soft); }
   @media print{
     @page notice3990{ size:A4 portrait; margin:0; }
     @page{ size:A4 portrait; margin:10mm; }
@@ -918,7 +953,7 @@
         </div>
         <button class="btn-secondary" id="loadRosterBtn">불러오기</button>
       </div>
-      <div class="roster-row-labels">
+      <div class="roster-row-labels" hidden>
         <span class="lbl-roster-num">번호</span>
         <span class="lbl-roster-name">이름</span>
         <span style="width:44px;"></span>
@@ -1173,7 +1208,7 @@
     <button type="button" class="card-head-btn" data-section="notice">
       <span class="card-head-left">
         <h2><span class="step-no">7</span>결시자 수행안내</h2>
-        <span class="card-desc">결시로 체크된 학생의 수행 안내장을 폼텍 QR-3990 라벨지(A4 한 장 28칸, 40×40mm)에 맞춰 만들어요.</span>
+        <span class="card-desc">결시로 체크된 학생의 수행 안내장을 폼텍 QR-3990 라벨지(A4 한 장 28칸, 40×40mm)에 맞춰 만들어요. 일반 A4를 고르면 한 장에 몇 행×몇 열로 넣을지 정할 수 있어요.</span>
       </span>
       <svg class="card-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -1215,6 +1250,21 @@
           <label for="noticeMemo">기타 메모 (선택)</label>
           <textarea id="noticeMemo" rows="1" placeholder="예: 준비물 지참"></textarea>
         </div>
+        <div class="field notice-paper-field">
+          <label for="noticePaper">용지</label>
+          <select id="noticePaper">
+            <option value="label">폼텍 QR-3990 라벨지 (28칸)</option>
+            <option value="a4">일반 A4 (행 × 열 고르기)</option>
+          </select>
+        </div>
+        <div class="field notice-grid-field" id="noticeGridField" hidden>
+          <label for="noticeGridRows">A4 한 장 칸 수 (행 × 열)</label>
+          <div class="notice-grid-inputs">
+            <input type="number" id="noticeGridRows" min="1" max="6" step="1" value="3" aria-label="한 장의 행 수" />
+            <span>×</span>
+            <input type="number" id="noticeGridCols" min="1" max="6" step="1" value="3" aria-label="한 장의 열 수" />
+          </div>
+        </div>
       </div>
       <div class="notice-list" id="noticeList">
         <div class="empty-state">과목을 고르고 결시자 불러오기를 눌러주세요</div>
@@ -1225,7 +1275,7 @@
           <span class="btn-label">PDF 만들기</span>
         </button>
       </div>
-      <p class="subject-hint">PDF 만들기를 누르면 인쇄 창이 열려요. 폼텍 QR-3990 라벨지에 바로 인쇄하거나 "PDF로 저장"을 고르세요. 라벨 위치가 맞으려면 배율은 100%(기본값)로 두세요. 시간·장소를 비워두면 손으로 쓸 수 있게 빈 줄로 나와요.</p>
+      <p class="subject-hint">PDF 만들기를 누르면 인쇄 창이 열려요. 바로 인쇄하거나 "PDF로 저장"을 고르세요. 라벨지에 인쇄할 때는 라벨 위치가 맞으려면 배율을 100%(기본값)로 두세요. 시간·장소를 비워두면 손으로 쓸 수 있게 빈 줄로 나와요.</p>
     </div>
   </section>
 
@@ -2411,6 +2461,7 @@ function onRosterConfigLoaded(){
   document.getElementById('rosterPickGrade').innerHTML = '<option value="">선택</option>';
   document.getElementById('rosterPickClass').innerHTML = '<option value="">선택</option>';
   document.getElementById('rosterList').innerHTML = '<div class="empty-state">학년·반을 선택하고 불러오기를 눌러주세요</div>';
+  document.querySelector('#section-roster .roster-row-labels').hidden = true;
   document.getElementById('addStudentBtn').hidden = true;
   document.getElementById('saveRosterBtn').disabled = true;
   currentRosterCtx = null;
@@ -2437,6 +2488,7 @@ document.getElementById('loadRosterBtn').addEventListener('click', function(){
 function loadRosterView(g, c){
   var list = document.getElementById('rosterList');
   list.innerHTML = '<div class="empty-state">불러오는 중...</div>';
+  document.querySelector('#section-roster .roster-row-labels').hidden = true;
   document.getElementById('addStudentBtn').hidden = true;
   document.getElementById('saveRosterBtn').disabled = true;
 
@@ -2458,6 +2510,7 @@ function renderRosterList(res, g, c){
   } else {
     res.students.forEach(function(s){ addRosterRow(s); });
   }
+  document.querySelector('#section-roster .roster-row-labels').hidden = false;
   document.getElementById('addStudentBtn').hidden = false;
   document.getElementById('saveRosterBtn').disabled = false;
   document.getElementById('rosterSavedHint').textContent = '';
@@ -3950,10 +4003,42 @@ function renderNoticeList(){
         escapeHtml(r.grade) + '학년 ' + escapeHtml(r.cls) + '반 ' + escapeHtml(r.number) + '번 ' + escapeHtml(r.name) + '</span></div>';
     }).join('');
   }
-  var pages = Math.ceil(rows.length / 9);
-  document.getElementById('noticeCount').textContent = rows.length ? '총 ' + rows.length + '명 · A4 ' + pages + '장' : '';
+  var pages = Math.ceil(rows.length / noticeGrid().per);
+  var paperName = isNoticeA4() ? 'A4' : '라벨지';
+  document.getElementById('noticeCount').textContent = rows.length ? '총 ' + rows.length + '명 · ' + paperName + ' ' + pages + '장' : '';
   document.getElementById('makeNoticePdfBtn').disabled = rows.length === 0;
 }
+
+// 용지: 'label' = 폼텍 QR-3990 라벨지 28칸(가로 4 × 세로 7, 기본), 'a4' = 일반 A4에 교사가 고른 행×열
+function isNoticeA4(){ return document.getElementById('noticePaper').value === 'a4'; }
+document.getElementById('noticePaper').addEventListener('change', function(){
+  document.getElementById('noticeGridField').hidden = !isNoticeA4();
+  if (noticeData) renderNoticeList();
+});
+
+// 일반 A4 한 장의 칸 수 (행·열 각각 1~6, 비어 있거나 잘못 적으면 3). 글자 크기는 3×3을 기준으로 칸이 작아지는 만큼 줄인다.
+// 라벨지면 28칸 고정이다.
+var NOTICE_GRID_MAX = 6;
+function readNoticeGridInput(id){
+  var n = parseInt(document.getElementById(id).value, 10);
+  if (isNaN(n)) n = 3;
+  return Math.min(NOTICE_GRID_MAX, Math.max(1, n));
+}
+function noticeGrid(){
+  if (!isNoticeA4()) return { rows: 7, cols: 4, per: 28 };
+  var rows = readNoticeGridInput('noticeGridRows');
+  var cols = readNoticeGridInput('noticeGridCols');
+  return { rows: rows, cols: cols, per: rows * cols, scale: Math.min(1.6, 3 / rows, 3 / cols) };
+}
+['noticeGridRows', 'noticeGridCols'].forEach(function(id){
+  var input = document.getElementById(id);
+  input.addEventListener('input', function(){ if (noticeData) renderNoticeList(); });
+  // 칸을 벗어나면 범위 밖 값·빈 값을 실제로 쓰이는 값으로 고쳐 보여준다
+  input.addEventListener('change', function(){
+    input.value = readNoticeGridInput(id);
+    if (noticeData) renderNoticeList();
+  });
+});
 
 function formatKoreanDate(str){
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str || '');
@@ -3967,14 +4052,27 @@ function buildNoticeCell(r, subject, dateText, time, place, memo){
     // 40×40mm 라벨 한 칸: 과목 한 줄, 그 아래 수행영역(최대 2줄), 학년·반·번호와 이름은 한 줄로 묶는다
     '<div class="nc-subject">' + escapeHtml(subject) + '</div>' +
     '<div class="nc-domain">' + escapeHtml(noticeDomainLabel(r)) + '</div>' +
-    '<div class="nc-badge">수행 안 본 사람</div>' +
-    '<div class="nc-date">' + (dateText ? escapeHtml(dateText) : '&nbsp;&nbsp;&nbsp;&nbsp;년 &nbsp;&nbsp;월 &nbsp;&nbsp;일 &nbsp;&nbsp;요일') + '</div>' +
-    '<div class="nc-line"><span>시간:</span><span class="nc-fill">' + escapeHtml(time) + '</span></div>' +
-    '<div class="nc-line"><span>장소:</span><span class="nc-fill">' + escapeHtml(place) + '</span></div>' +
-    (memo ? '<div class="nc-memo">' + escapeHtml(memo) + '</div>' : '') +
+    noticeCellBody(dateText, time, place, memo) +
     '<div class="nc-who"><span class="nc-class">' + escapeHtml(r.grade) + '학년 ' + escapeHtml(r.cls) + '반 ' + escapeHtml(r.number) + '번</span>' +
     '<span class="nc-name">' + escapeHtml(r.name) + '</span></div>' +
   '</div>';
+}
+// 일반 A4 한 칸: 칸이 넓어 "과목/수행영역" 머리말을 붙이고 이름을 따로 크게 쓴다. edgeClass = ' nc-top'·' nc-left' (점선 테두리)
+function buildNoticeCellA4(r, subject, dateText, time, place, memo, edgeClass){
+  return '<div class="notice-cell' + edgeClass + '">' +
+    '<div class="nc-row"><span class="nc-k">과목</span><span class="nc-v">' + escapeHtml(subject) + '</span></div>' +
+    '<div class="nc-row"><span class="nc-k">수행영역</span><span class="nc-v">' + escapeHtml(noticeDomainLabel(r)) + '</span></div>' +
+    noticeCellBody(dateText, time, place, memo) +
+    '<div class="nc-class">' + escapeHtml(r.grade) + '학년 ' + escapeHtml(r.cls) + '반 ' + escapeHtml(r.number) + '번</div>' +
+    '<div class="nc-name">' + escapeHtml(r.name) + '</div>' +
+  '</div>';
+}
+function noticeCellBody(dateText, time, place, memo){
+  return '<div class="nc-badge">수행 안 본 사람</div>' +
+    '<div class="nc-date">' + (dateText ? escapeHtml(dateText) : '&nbsp;&nbsp;&nbsp;&nbsp;년 &nbsp;&nbsp;월 &nbsp;&nbsp;일 &nbsp;&nbsp;요일') + '</div>' +
+    '<div class="nc-line"><span>시간:</span><span class="nc-fill">' + escapeHtml(time) + '</span></div>' +
+    '<div class="nc-line"><span>장소:</span><span class="nc-fill">' + escapeHtml(place) + '</span></div>' +
+    (memo ? '<div class="nc-memo">' + escapeHtml(memo) + '</div>' : '');
 }
 
 document.getElementById('makeNoticePdfBtn').addEventListener('click', function(){
@@ -3990,12 +4088,29 @@ document.getElementById('makeNoticePdfBtn').addEventListener('click', function()
   var place = document.getElementById('noticePlace').value.trim();
   var memo = document.getElementById('noticeMemo').value.trim();
 
-  // 폼텍 QR-3990 라벨지 한 장 = 28칸(가로 4 × 세로 7). 왼쪽 위부터 가로로 채운다.
   var pages = '';
-  for (var i = 0; i < rows.length; i += 28){
-    var cells = rows.slice(i, i + 28).map(function(r){ return buildNoticeCell(r, selectedNoticeSubject, dateText, time, place, memo); });
-    while (cells.length < 28) cells.push('<div class="notice-cell blank"></div>');
-    pages += '<div class="notice-page">' + cells.join('') + '</div>';
+  if (isNoticeA4()){
+    var grid = noticeGrid();
+    var pageStyle = '--nc-rows:' + grid.rows + ';--nc-cols:' + grid.cols + ';--nc-scale:' + grid.scale.toFixed(3);
+    for (var i = 0; i < rows.length; i += grid.per){
+      var cells = rows.slice(i, i + grid.per).map(function(r, j){
+        var edge = (j < grid.cols ? ' nc-top' : '') + (j % grid.cols === 0 ? ' nc-left' : '');
+        return buildNoticeCellA4(r, selectedNoticeSubject, dateText, time, place, memo, edge);
+      });
+      while (cells.length < grid.per) cells.push('<div class="notice-cell blank"></div>');
+      pages += '<div class="notice-page a4" style="' + pageStyle + '">' + cells.join('') + '</div>';
+    }
+    document.getElementById('noticePrintArea').innerHTML = pages;
+    // 일반 A4는 라벨 위치를 맞출 일이 없어 배율 안내 없이 바로 인쇄 창을 연다
+    showToast('인쇄 창에서 "PDF로 저장"을 선택해주세요.');
+    setTimeout(function(){ window.print(); }, 150);
+    return;
+  }
+  // 폼텍 QR-3990 라벨지 한 장 = 28칸(가로 4 × 세로 7). 왼쪽 위부터 가로로 채운다.
+  for (var k = 0; k < rows.length; k += 28){
+    var labels = rows.slice(k, k + 28).map(function(r){ return buildNoticeCell(r, selectedNoticeSubject, dateText, time, place, memo); });
+    while (labels.length < 28) labels.push('<div class="notice-cell blank"></div>');
+    pages += '<div class="notice-page">' + labels.join('') + '</div>';
   }
   document.getElementById('noticePrintArea').innerHTML = pages;
   showPrintGuide(this);
