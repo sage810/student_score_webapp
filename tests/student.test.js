@@ -3,6 +3,7 @@ var test = require('node:test');
 var assert = require('node:assert');
 var fs = require('fs');
 var path = require('path');
+var vm = require('vm');
 var fake = require('./fake-sheets');
 
 // vm 안에서 만든 배열·객체는 프로토타입이 달라 deepStrictEqual 이 실패하므로 JSON 으로 한 번 거른다.
@@ -107,7 +108,7 @@ test('onEdit 은 캐시 세대를 바꾼다', function () {
   var ctx = setup();
   ctx.getStudentResult('1', '1', '2', '');
   ctx.ss.getSheetByName('점수_기술·가정').rows[2][5] = 15;
-  ctx.onEdit({});
+  ctx.onEdit({ range: { getSheet: function () {} } }); // 실제 시트 편집 때 들어오는 모양
   assert.strictEqual(ctx.getStudentResult('1', '1', '2', '').subjects[0].domains[0].score, 15);
 });
 
@@ -178,4 +179,46 @@ test('studentBootJson_ 은 명단을 못 읽으면 null', function () {
   var ctx = setup();
   ctx.getRosterOptions = function () { throw new Error('시트 오류'); };
   assert.strictEqual(ctx.studentBootJson_(), 'null');
+});
+
+test('onEdit 은 브라우저에서 부르면(시트 편집 정보 없이) 캐시를 건드리지 않는다', function () {
+  var ctx = setup();
+  ctx.getStudentResult('1', '1', '2', '');
+  ctx.ss.getSheetByName('점수_기술·가정').rows[2][5] = 15;
+  ctx.onEdit({});
+  ctx.onEdit();
+  assert.strictEqual(ctx.getStudentResult('1', '1', '2', '').subjects[0].domains[0].state, 'notdone');
+});
+
+test('bumpStudentCache_ 는 밀린 시트 쓰기를 먼저 저장(flush)한 뒤 세대를 바꾼다', function () {
+  var ctx = setup();
+  var log = [];
+  ctx.SpreadsheetApp.flush = function () { log.push('flush'); };
+  var cache = ctx.CacheService.getScriptCache();
+  var put = cache.put;
+  cache.put = function (k, v, ttl) { log.push('put ' + k); return put(k, v, ttl); };
+  ctx.bumpStudentCache_();
+  assert.deepStrictEqual(log, ['flush', 'put stu:gen']);
+});
+
+test('flush 가 실패해도 세대는 바뀐다', function () {
+  var ctx = setup();
+  ctx.getStudentResult('1', '1', '2', '');
+  ctx.ss.getSheetByName('점수_기술·가정').rows[2][5] = 15;
+  ctx.SpreadsheetApp.flush = function () { throw new Error('flush 실패'); };
+  ctx.bumpStudentCache_();
+  assert.strictEqual(ctx.getStudentResult('1', '1', '2', '').subjects[0].domains[0].score, 15);
+});
+
+test('반의 첫 조회와 그다음 조회 결과가 같다(점수 칸에 날짜가 들어간 경우)', function () {
+  var ctx = setup();
+  // 교사가 점수 칸에 3/4 처럼 적으면 시트가 날짜로 바꾼다. vm 안의 Date 로 만들어야 instanceof 가 맞는다
+  ctx.ss.getSheetByName('점수_기술·가정').rows[1][6] = vm.runInContext('new Date(2026, 2, 4)', ctx);
+  var first = plain(ctx.getStudentResult('1', '1', '1', ''));
+  var again = plain(ctx.getStudentResult('1', '1', '1', ''));
+  var other = plain(ctx.getStudentResult('1', '1', '2', ''));
+  assert.deepStrictEqual(again, first);
+  // 날짜는 점수가 아니므로 B 는 아무도 안 한 영역(예정)으로 본다
+  assert.deepStrictEqual(first.subjects[0].domains[1].state, 'upcoming');
+  assert.deepStrictEqual(other.subjects[0].domains[1].state, 'upcoming');
 });

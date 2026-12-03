@@ -76,7 +76,7 @@ function makeCacheService() {
 function loadCodeGs(sandbox) {
   var n = 0;
   sandbox = sandbox || {};
-  sandbox.SpreadsheetApp = { getActiveSpreadsheet: function () { return sandbox.ss; } };
+  sandbox.SpreadsheetApp = { getActiveSpreadsheet: function () { return sandbox.ss; }, flush: function () {} };
   sandbox.Utilities = {
     getUuid: function () { return 'uuid-' + (++n) + '-xxxxxxxxxxxxxxxxxxxx'; },
     formatDate: function () { return '2026-11-04 10:00'; }

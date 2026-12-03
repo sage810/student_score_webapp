@@ -557,16 +557,21 @@ function studentCacheGen_() {
   return gen;
 }
 // 학생 조회 캐시를 통째로 버린다(세대만 바꾸면 옛 키는 다시 쓰이지 않고 60초 안에 사라진다). 실패해도 저장을 막지 않는다.
+// 시트 쓰기는 실행이 끝날 때까지 밀려 있을 수 있으므로 먼저 flush 한다. 안 그러면 그 틈에 조회한 학생이 저장 전 값을 새 세대로 캐시한다.
 function bumpStudentCache_() {
+  try { SpreadsheetApp.flush(); } catch (e) {}
   try {
     studentCache_().put(STUDENT_GEN_KEY, String(Date.now()) + Math.random().toString(36).slice(2, 6), STUDENT_GEN_TTL);
   } catch (e) {}
 }
 // 구글 시트에서 직접 고쳤을 때 도는 단순 트리거(설정 필요 없음). 학생 조회가 고친 값을 바로 보게 한다.
+// 이름 끝에 _ 가 없어 브라우저(google.script.run)에서도 부를 수 있으므로, 시트 편집 정보(e.range)가 없으면 아무것도 안 한다.
 function onEdit(e) {
+  if (!e || !e.range || typeof e.range.getSheet !== 'function') return;
   bumpStudentCache_();
 }
-// key 로 캐시에서 꺼내고, 없으면 build() 로 만들어 넣는다. 캐시를 못 쓰면(서비스 오류·100KB 초과) 만든 값을 그대로 돌려준다.
+// key 로 캐시에서 꺼내고, 없으면 build() 로 만들어 넣는다. 캐시를 못 쓰면(서비스 오류·100KB 초과) 만든 값을 돌려준다.
+// 새로 만든 값도 JSON 으로 한 번 거쳐 돌려준다: 날짜 셀 등이 캐시에서 꺼낸 값과 똑같은 모양이 되어 반의 첫 학생과 나머지가 같은 결과를 본다.
 function studentCached_(key, build) {
   var fullKey = null;
   try {
@@ -576,11 +581,11 @@ function studentCached_(key, build) {
   } catch (e) {
     fullKey = null;
   }
-  var value = build();
+  var json = JSON.stringify(build());
   if (fullKey) {
-    try { studentCache_().put(fullKey, JSON.stringify(value), STUDENT_CACHE_TTL); } catch (e) {}
+    try { studentCache_().put(fullKey, json, STUDENT_CACHE_TTL); } catch (e) {}
   }
-  return value;
+  return JSON.parse(json);
 }
 
 function getRosterOptions() {
