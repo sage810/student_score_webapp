@@ -422,6 +422,8 @@
 
 </div>
 
+<!-- 배포 환경에서 Code.gs doGet 이 채우는 명단·배포 주소. 로컬 미리보기에서는 아래 글자가 그대로 남아 읽지 못하고, 그때는 서버(목업)에 묻는다 -->
+<script type="application/json" id="bootData"><?!= bootJson ?></script>
 <script>
 /* ---- google.script.run 이 없는 로컬/미리보기 환경을 위한 목업 (실제 배포 시엔 사용되지 않음) ---- */
 function createMockRun(){
@@ -801,9 +803,18 @@ function setupCarousel(container){
   sync();
 }
 
-gs.withSuccessHandler(initRoster).withFailureHandler(function(){
-  showError('학생 명단을 불러오지 못했습니다. 관리자에게 문의해주세요.');
-}).getRosterOptions();
+// 페이지에 실려 온 명단·배포 주소. 있으면 서버에 따로 묻지 않는다 (학생 한 명당 서버 실행 두 번 절약)
+function readBootData(){
+  try { return JSON.parse(document.getElementById('bootData').textContent); } catch (e) { return null; }
+}
+var boot = readBootData();
+if (boot && boot.roster){
+  initRoster(boot.roster);
+} else {
+  gs.withSuccessHandler(initRoster).withFailureHandler(function(){
+    showError('학생 명단을 불러오지 못했습니다. 관리자에게 문의해주세요.');
+  }).getRosterOptions();
+}
 
 /* ---- 탭으로 돌아왔을 때 새로고침 (시트 → 화면 방향) ----
    교사가 구글 시트나 교사 화면에서 고친 내용이 여기에도 보이도록, 탭을 떠났다가 돌아오면 학년·반·번호 목록을 다시 받고,
@@ -872,9 +883,11 @@ function openByQr(token){
 readQrToken(function(token){ if (token){ document.body.classList.add('qr-mode'); openByQr(token); } });
 
 // 배포 환경에서는 교사 화면이 <배포 주소>?page=teacher 로 열림 (로컬 미리보기는 teacher.html 유지)
-gs.withSuccessHandler(function(url){
+function setTeacherTab(url){
   if (url) document.getElementById('teacherTab').href = url + '?page=teacher';
-}).getWebAppUrl();
+}
+if (boot) setTeacherTab(boot.url);
+else gs.withSuccessHandler(setTeacherTab).getWebAppUrl();
 </script>
 </body>
 </html>

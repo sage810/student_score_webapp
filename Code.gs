@@ -39,11 +39,27 @@ function isAbsentValue_(raw) {
 
 function doGet(e) {
   var page = e && e.parameter && e.parameter.page;
-  var file = page === 'teacher' ? 'teacher' : 'index';
-  var title = page === 'teacher' ? '수행평가 관리' : '수행평가 조회';
-  return HtmlService.createHtmlOutputFromFile(file)
-    .setTitle(title)
+  if (page === 'teacher') {
+    return HtmlService.createHtmlOutputFromFile('teacher')
+      .setTitle('수행평가 관리')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+  // 학생 화면: 학년·반·번호 목록과 배포 주소를 페이지에 실어 보내, 페이지를 연 뒤 서버를 두 번 더 부르지 않게 한다
+  var t = HtmlService.createTemplateFromFile('index');
+  t.bootJson = studentBootJson_();
+  return t.evaluate()
+    .setTitle('수행평가 조회')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+// 학생 화면에 실을 { roster: getRosterOptions(), url: 배포 주소 } JSON. <script> 안에 그대로 들어가므로 < 는 < 로 바꾼다.
+// 못 만들면 'null' → 학생 화면이 예전처럼 서버에 따로 묻는다.
+function studentBootJson_() {
+  try {
+    return JSON.stringify({ roster: getRosterOptions(), url: ScriptApp.getService().getUrl() }).replace(/</g, '\\u003c');
+  } catch (err) {
+    return 'null';
+  }
 }
 
 // 배포 주소를 알려줌 — 학생 화면의 "교사 관리" 탭은 <배포 주소>?page=teacher 로, 교사 비밀번호 화면의 "← 이전"은 <배포 주소>(학생 화면)로 이동

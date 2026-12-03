@@ -162,3 +162,20 @@ test('학생 화면에 보이는 값을 바꾸는 저장 함수는 모두 캐시
       assert.ok(src.slice(start, end).indexOf('bumpStudentCache_()') >= 0, name + ' 에 bumpStudentCache_() 가 없음');
     });
 });
+
+test('studentBootJson_ 은 명단과 배포 주소를 담고 < 를 이스케이프한다', function () {
+  var ctx = setup();
+  ctx.ss.getSheetByName('과목').rows[1][0] = '</script>기술';
+  var json = ctx.studentBootJson_();
+  assert.ok(json.indexOf('</script>') < 0, '페이지의 <script> 를 닫아 버리면 안 됨');
+  var boot = JSON.parse(json);
+  assert.strictEqual(boot.url, 'https://script.test/exec');
+  assert.deepStrictEqual(boot.roster.subjectNames, ['</script>기술', '정보']);
+  assert.deepStrictEqual(boot.roster.byGrade['1'].byClass['1'], ['1', '2']);
+});
+
+test('studentBootJson_ 은 명단을 못 읽으면 null', function () {
+  var ctx = setup();
+  ctx.getRosterOptions = function () { throw new Error('시트 오류'); };
+  assert.strictEqual(ctx.studentBootJson_(), 'null');
+});
