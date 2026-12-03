@@ -8,6 +8,8 @@
 |---|---|---|
 | design-system | 전체 디자인 워크플로우 진행 | 항상 사용 |
 | project-housekeeping | 작업 마무리 시 지도 문서 정리 | 작업 완료 신호 때 사용 |
+| superpowers (systematic-debugging, writing-plans, executing-plans, test-driven-development, finishing-a-development-branch) | 원인 조사 → 구현 계획(docs/superpowers) → 테스트 먼저 구현 → 마지막 전체 리뷰 → 브랜치 합치기 | 큰 기능·버그 작업 때 사용 (2026-12-03 학생 조회 속도) |
+| gws-script | Apps Script 실행 기록(느린 조회·실패) 확인 | 2026-12-03 시도했으나 권한 부족(403)으로 못 봄 — 쓰려면 재인증 필요 |
 
 ## 이번 프로젝트에서 추천받았지만 쓰지 않은 것
 

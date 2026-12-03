@@ -11,6 +11,7 @@ student score webapp/
 ├── index.html              학생 화면
 ├── teacher.html            교사 화면
 ├── tests/                  서버 로직 테스트 (node --test tests/qr.test.js tests/student.test.js)
+├── docs/superpowers/       기능별 설계(specs/)·구현 계획(plans/) 문서 — QR 학생별 발급(2026-11-04), 학생 조회 속도(2026-12-03)
 ├── 수행평가_구글시트_*.xlsx  시트 예시 파일 3개
 ├── 수행평가_웹앱_사용설명서.docx  교사용 메뉴별 기능·사용법 (Word)
 ├── .design/                확정된 디자인 값 (style-lock.md, design-tokens.css/json)
