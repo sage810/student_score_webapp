@@ -655,6 +655,22 @@ function setLoading(loading){
   submitBtn.querySelector('.btn-label').textContent = loading ? '확인 중...' : '조회하기';
 }
 
+/* 서버 호출. 실패하면(반 전체가 한꺼번에 눌러 Apps Script 가 동시 실행 한도로 거절하는 경우 등) 1.5~3초 뒤 한 번 더 부른다.
+   다시 부를 때 onRetry, 두 번째도 실패하면 onFail. 기다리는 시간을 학생마다 다르게 해 다시 한꺼번에 몰리지 않게 한다. */
+function callServer(fnName, args, onOk, onFail, onRetry){
+  var tries = 0;
+  function attempt(){
+    tries++;
+    var runner = gs.withSuccessHandler(onOk).withFailureHandler(function(err){
+      if (tries >= 2){ if (onFail) onFail(err); return; }
+      if (onRetry) onRetry();
+      setTimeout(attempt, 1500 + Math.random() * 1500);
+    });
+    runner[fnName].apply(runner, args);
+  }
+  attempt();
+}
+
 loginForm.addEventListener('submit', function(e){
   e.preventDefault();
   hideError();
@@ -662,16 +678,18 @@ loginForm.addEventListener('submit', function(e){
   if (!g || !c || !n){ showError('학년·반·번호를 모두 선택해주세요.'); return; }
 
   setLoading(true);
-  gs.withSuccessHandler(function(res){
+  callServer('getStudentResult', [g, c, n, name], function(res){
     setLoading(false);
     if (!res.ok){ showError(res.error); return; }
     lastLookup = { g:g, c:c, n:n, name:name };
     renderResult(res);
     goTo(screenResult);
-  }).withFailureHandler(function(err){
+  }, function(){
     setLoading(false);
     showError('일시적인 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
-  }).getStudentResult(g, c, n, name);
+  }, function(){
+    submitBtn.querySelector('.btn-label').textContent = '다시 시도 중...';
+  });
 });
 
 document.getElementById('backBtn').addEventListener('click', function(){
@@ -811,22 +829,24 @@ var boot = readBootData();
 if (boot && boot.roster){
   initRoster(boot.roster);
 } else {
-  gs.withSuccessHandler(initRoster).withFailureHandler(function(){
+  callServer('getRosterOptions', [], initRoster, function(){
     showError('학생 명단을 불러오지 못했습니다. 관리자에게 문의해주세요.');
-  }).getRosterOptions();
+  });
 }
 
 /* ---- 탭으로 돌아왔을 때 새로고침 (시트 → 화면 방향) ----
    교사가 구글 시트나 교사 화면에서 고친 내용이 여기에도 보이도록, 탭을 떠났다가 돌아오면 학년·반·번호 목록을 다시 받고,
-   결과 화면이 열려 있으면 같은 학생을 다시 조회한다. 주기적으로 확인하지는 않는다 (학생 수백 명이 동시에 열어 둘 수 있어서). */
+   결과 화면이 열려 있으면 같은 학생을 다시 조회한다. 주기적으로 확인하지는 않는다 (학생 수백 명이 동시에 열어 둘 수 있어서).
+   창 focus 에는 반응하지 않는다: 화면을 처음 누를 때마다 focus 가 와서, 서버를 한 번 더 부르고 고르던 값을 건드렸다. */
 var lastLookup = null;             // 마지막으로 조회한 { g, c, n, name }
 var lastReturnRefreshAt = Date.now();
 function refreshOnReturn(){
   if (document.hidden) return;
   if (Date.now() - lastReturnRefreshAt < 5000) return;
   lastReturnRefreshAt = Date.now();
-  var g = gradeSelect.value, c = classSelect.value, n = numberSelect.value;
   gs.withSuccessHandler(function(data){
+    // 응답이 온 지금 고르고 있는 값을 지킨다 (요청을 보낸 뒤에 고른 값이 지워지지 않게)
+    var g = gradeSelect.value, c = classSelect.value, n = numberSelect.value;
     initRoster(data);
     // 고르던 학년·반·번호가 아직 명단에 있으면 그대로 둔다
     gradeSelect.value = (g && data.byGrade[g]) ? g : '';
@@ -848,7 +868,6 @@ function refreshOnReturn(){
   }
 }
 document.addEventListener('visibilitychange', refreshOnReturn);
-window.addEventListener('focus', refreshOnReturn);
 
 /* ---- QR 로 열었을 때 (교사 화면 "학생 점수 조회 QR") ----
    주소의 ?qr=토큰 을 읽어 서버에 묻고, 열려 있으면 그 학생의 점수 화면을 바로 보여준다 (QR을 만든 과목만).
@@ -870,15 +889,17 @@ function showQrNotice(msg, isError){
 }
 function openByQr(token){
   showQrNotice('QR 코드로 점수를 불러오는 중...', false);
-  gs.withSuccessHandler(function(res){
+  callServer('getStudentResultByQr', [token], function(res){
     if (!res.ok){ showQrNotice(res.error, true); return; }
     document.getElementById('qrNotice').hidden = true;
     lastLookup = { qr: token };
     renderResult(res);
     goTo(screenResult);
-  }).withFailureHandler(function(){
+  }, function(){
     showQrNotice('일시적인 오류로 점수를 불러오지 못했어요. 잠시 후 다시 시도해주세요.', true);
-  }).getStudentResultByQr(token);
+  }, function(){
+    showQrNotice('잠시만요, 다시 불러오는 중...', false);
+  });
 }
 readQrToken(function(token){ if (token){ document.body.classList.add('qr-mode'); openByQr(token); } });
 
